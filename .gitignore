@@ -1,0 +1,10 @@
+**/env.local.php
+**/.env
+*.log
+SourceCode/vendor/
+SourceCode/storage/uploads/**
+SourceCode/assets/uploads/**
+!**/.htaccess
+!**/index.html
+!**/web.config
+

@@ -1,0 +1,14 @@
+config/env.local.php
+config/error_log.txt
+assets/uploads/**
+!assets/uploads/.htaccess
+!assets/uploads/web.config
+!assets/uploads/**/.gitkeep
+!assets/uploads/**/index.html
+
+storage/logs/*.log
+storage/uploads/**
+!storage/uploads/.htaccess
+!storage/uploads/index.html
+
+vendor/
