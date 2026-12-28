@@ -1,0 +1,176 @@
+[
+  {
+    "title": "En çok talep alan iller",
+    "why": "Talep sayısına göre ilk 10 ili ve istenen toplam miktarı karşılaştırır.",
+    "tech": "INNER JOIN · GROUP BY · SUM · LIMIT",
+    "sql": "SELECT i.ad AS il, count(*) AS talep, sum(t.adet) AS miktar\nFROM talepler t INNER JOIN iller i ON i.id=t.talep_eden_il_id\nWHERE t.created_at::date BETWEEN $1::date AND $2::date\nGROUP BY i.id ORDER BY talep DESC, il LIMIT 10",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Aylık talep değişimi",
+    "why": "Her ayı önceki takvim ayıyla karşılaştırır. İlk ay ve sıfır taban için yüzde boş kalır.",
+    "tech": "CTE · LEFT JOIN · LAG · NULLIF",
+    "sql": "WITH aylar AS (\n SELECT generate_series(date_trunc('month',$1::date),date_trunc('month',$2::date),interval '1 month') AS ay\n), toplam AS (\n SELECT a.ay, count(t.id) AS talep\n FROM aylar a LEFT JOIN talepler t ON date_trunc('month',t.created_at)=a.ay\n AND t.created_at::date BETWEEN $1::date AND $2::date GROUP BY a.ay\n)\nSELECT to_char(ay,'YYYY-MM') AS ay, talep,\n round(100.0*talep/nullif(lag(talep) OVER(ORDER BY ay),0)-100,1) AS degisim_pct\nFROM toplam ORDER BY ay",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Transfer durumlarının payı",
+    "why": "İş yükünün ne kadarının teslim edildiğini ve hangi aşamalarda beklediğini gösterir.",
+    "tech": "COUNT · SUM OVER · GROUP BY",
+    "sql": "SELECT durum, count(*) AS talep, round(100.0*count(*)/sum(count(*)) OVER(),1) AS pay_pct\nFROM talepler WHERE created_at::date BETWEEN $1::date AND $2::date\nGROUP BY durum ORDER BY talep DESC,durum",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Teslim süresi dağılımı",
+    "why": "Açılıştan teslimata kadar geçen süreyi tam gün aralıklarına ayırır.",
+    "tech": "CASE WHEN · EXTRACT · GROUP BY",
+    "sql": "WITH sure AS (\n SELECT floor(extract(epoch FROM teslim_tarihi-created_at)/86400) AS gun\n FROM talepler WHERE created_at::date BETWEEN $1::date AND $2::date AND durum='teslim' AND teslim_tarihi IS NOT NULL\n)\nSELECT CASE WHEN gun<3 THEN '0–2' WHEN gun<5 THEN '3–4' WHEN gun<7 THEN '5–6'\n WHEN gun<9 THEN '7–8' ELSE '9+' END AS gun_araligi, count(*) AS talep\nFROM sure GROUP BY 1 ORDER BY min(gun)",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Haftalık yoğunluk",
+    "why": "Haftanın hangi günlerinde hangi saatlerde daha çok kayıt açıldığını gösterir.",
+    "tech": "EXTRACT · CASE WHEN · GROUP BY",
+    "sql": "SELECT extract(isodow FROM created_at)::int AS gun,\n CASE WHEN extract(hour FROM created_at)<12 THEN 'Sabah' ELSE 'Öğleden sonra' END AS zaman,\n count(*) AS talep FROM talepler WHERE created_at::date BETWEEN $1::date AND $2::date GROUP BY 1,2 ORDER BY 1,2",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Malzeme ortalamasını aşanlar",
+    "why": "Yüksek hacimli talepleri aynı malzemenin dönem ortalamasıyla sınar.",
+    "tech": "Correlated Subquery · AVG · View",
+    "sql": "SELECT t.talep_no,t.il,t.malzeme,t.adet\nFROM v_transfer t WHERE t.created_at::date BETWEEN $1::date AND $2::date\n AND t.adet>(SELECT avg(s.adet) FROM talepler s WHERE s.malzeme=t.malzeme AND s.created_at::date BETWEEN $1::date AND $2::date)\nORDER BY t.adet DESC,t.talep_no",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Talep açmayan sorumlular",
+    "why": "İl ataması olduğu hâlde dönemde transfer talebi oluşturmayan aktif ekipleri bulur.",
+    "tech": "NOT EXISTS · DISTINCT · INNER JOIN",
+    "sql": "SELECT DISTINCT p.ad_soyad,i.ad AS il\nFROM profiles p INNER JOIN kullanici_iller k ON k.kullanici_id=p.id\nINNER JOIN iller i ON i.id=k.il_id\nWHERE p.aktif AND p.rol='il_sorumlusu' AND NOT EXISTS\n (SELECT 1 FROM talepler t WHERE t.talep_eden_id=p.id AND t.created_at::date BETWEEN $1::date AND $2::date)\nORDER BY il",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "İl başına ilk üç malzeme",
+    "why": "Reddedilmeyen talepleri miktara göre sıralar. Eşitlikte malzeme adı belirleyicidir.",
+    "tech": "ROW_NUMBER · PARTITION BY · Alt sorgu",
+    "sql": "SELECT * FROM (\n SELECT il,malzeme,sum(adet) AS miktar,\n row_number() OVER(PARTITION BY il ORDER BY sum(adet) DESC,malzeme) AS sira\n FROM v_transfer WHERE created_at::date BETWEEN $1::date AND $2::date AND durum IN ('beklemede','onaylandi','yolda','teslim')\n GROUP BY il,malzeme\n) x WHERE sira<=3 ORDER BY il,sira",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Teslimat performansı",
+    "why": "En az belirtilen sayıda teslimatı olan illerde en kısa, ortalama ve en uzun süreyi gün cinsinden verir.",
+    "tech": "HAVING · AVG · MIN · MAX",
+    "sql": "SELECT il,count(*) AS teslim,round(min(gun),1) AS en_az,round(avg(gun),1) AS ortalama,round(max(gun),1) AS en_cok\nFROM (SELECT il,extract(epoch FROM teslim_tarihi-created_at)/86400 AS gun\n FROM v_transfer WHERE created_at::date BETWEEN $1::date AND $2::date AND durum='teslim' AND teslim_tarihi IS NOT NULL) t\nGROUP BY il HAVING count(*) >= $3::int ORDER BY ortalama,il",
+    "params": [
+      "bas",
+      "son",
+      "min"
+    ]
+  },
+  {
+    "title": "Ret oranı yüksek gruplar",
+    "why": "En az beş karar verilen gruplarda ret yüzdesi eşiğini aşanları bulur.",
+    "tech": "FILTER · HAVING · COUNT DISTINCT",
+    "sql": "SELECT grup,count(DISTINCT malzeme) AS cesit,count(*) AS karar,\n round(100.0*count(*) FILTER(WHERE durum='reddedildi')/count(*),2) AS ret_pct\nFROM v_transfer WHERE created_at::date BETWEEN $1::date AND $2::date AND durum IN ('reddedildi','onaylandi','yolda','teslim')\nGROUP BY grup HAVING count(*)>=5 AND 100.0*count(*) FILTER(WHERE durum='reddedildi')/count(*)>$3::int\nORDER BY ret_pct DESC,grup",
+    "params": [
+      "bas",
+      "son",
+      "oran"
+    ]
+  },
+  {
+    "title": "Serviste uzun kalan modeller",
+    "why": "Aranan modelin tamamlanmış tamirlerinde ortalama süreyi saat cinsinden karşılaştırır.",
+    "tech": "View · ILIKE · HAVING · AVG",
+    "sql": "SELECT marka_model,count(*) AS cihaz,round(avg(extract(epoch FROM bitis_tarihi-baslama_tarihi)/3600),1) AS ort_saat\nFROM v_servis WHERE created_at::date BETWEEN $1::date AND $2::date AND marka_model ILIKE '%'||$3||'%'\nAND durum IN ('tamir_edildi','tamir_edilemedi') AND bitis_tarihi IS NOT NULL\nGROUP BY marka_model HAVING count(*)>=2 ORDER BY ort_saat DESC,marka_model",
+    "params": [
+      "bas",
+      "son",
+      "ara"
+    ]
+  },
+  {
+    "title": "En uygun tedarikçiler",
+    "why": "Her malzeme için eşit en düşük tekliflerin tümünü bulur.",
+    "tech": "Correlated Subquery · MIN · INNER JOIN",
+    "sql": "SELECT m.ad AS malzeme,f.ad AS firma,i.ad AS il,t.fiyat AS birim_tl\nFROM teklifler t INNER JOIN malzemeler m ON m.id=t.malzeme_id\nINNER JOIN tedarikciler f ON f.id=t.firma_id INNER JOIN iller i ON i.id=f.il_id\nWHERE t.fiyat=(SELECT min(s.fiyat) FROM teklifler s WHERE s.malzeme_id=t.malzeme_id)\nAND m.ad ILIKE '%'||$1||'%' ORDER BY malzeme,firma",
+    "params": [
+      "ara"
+    ]
+  },
+  {
+    "title": "Stok açığı ve bütçe",
+    "why": "Güncel sayımı alt sınıra getirecek miktarı ve en düşük teklifle tahmini bedeli gösterir. Teklifsiz satırın bedeli boştur.",
+    "tech": "View · CASE WHEN · ILIKE",
+    "sql": "SELECT il,malzeme,mevcut,alt_sinir,eksik,en_uygun*eksik AS butce_tl,\n CASE WHEN en_uygun IS NULL THEN 'Teklif iste' ELSE 'Fiyat var' END AS karar\nFROM v_stok WHERE eksik>0 AND il ILIKE '%'||$1||'%' ORDER BY butce_tl DESC NULLS LAST,il,malzeme",
+    "params": [
+      "il"
+    ]
+  },
+  {
+    "title": "Teklifsiz talep kalemleri",
+    "why": "Açık talebi olup fiyatı bulunmayan malzemeleri belirler.",
+    "tech": "LEFT JOIN · DISTINCT · IN",
+    "sql": "SELECT DISTINCT i.ad AS il,m.ad AS malzeme\nFROM talepler t INNER JOIN iller i ON i.id=t.talep_eden_il_id\nINNER JOIN malzemeler m ON m.ad=t.malzeme LEFT JOIN teklifler f ON f.malzeme_id=m.id\nWHERE f.id IS NULL AND t.durum IN ('beklemede','onaylandi','yolda') AND t.created_at::date BETWEEN $1::date AND $2::date\nORDER BY il,malzeme",
+    "params": [
+      "bas",
+      "son"
+    ]
+  },
+  {
+    "title": "Transfer arama",
+    "why": "İl, ürün, tarih ve durum ölçütleriyle operasyon listesini daraltır. Boş alanlar tümünü kapsar.",
+    "tech": "ILIKE · BETWEEN · View",
+    "sql": "SELECT talep_no,created_at::date AS tarih,il,kaynak,malzeme,adet,durum\nFROM v_transfer WHERE created_at::date BETWEEN $1::date AND $2::date\n AND il ILIKE '%'||$3||'%' AND malzeme ILIKE '%'||$4||'%'\n AND ($5::text='' OR durum::text=$5)\nORDER BY created_at DESC,talep_no",
+    "params": [
+      "bas",
+      "son",
+      "il",
+      "ara",
+      "durum"
+    ]
+  },
+  {
+    "title": "Güzergâh çeşitliliği",
+    "why": "Tek bir kaynak ile sınırlı kalmayan güzergâhları bulmak için seçilen alıcıların farklı göndericilerini listeler.",
+    "tech": "DISTINCT · INNER JOIN · IN · HAVING",
+    "sql": "SELECT DISTINCT i.ad AS alici, s.ad AS gonderen\nFROM talepler t INNER JOIN iller i ON i.id=t.talep_eden_il_id INNER JOIN iller s ON s.id=t.sahip_il_id\nWHERE t.durum IN ('yolda','teslim') AND i.ad ILIKE '%'||$1||'%'\nAND t.talep_eden_il_id IN (SELECT talep_eden_il_id FROM talepler WHERE durum IN ('yolda','teslim')\n GROUP BY talep_eden_il_id HAVING count(DISTINCT sahip_il_id)>=2)\nORDER BY alici,gonderen",
+    "params": [
+      "il"
+    ]
+  },
+  {
+    "title": "Kargo süresi karşılaştırması",
+    "why": "Kargo firmalarının tamamlanan sevklerinde ortalama yol süresini ve üç günü geçenlerin sayısını gösterir.",
+    "tech": "INNER JOIN · CASE WHEN · SUM · AVG",
+    "sql": "SELECT k.kargo_firmasi,count(*) AS teslim,\n round(avg(extract(epoch FROM k.teslim_tarihi-k.kargoya_verilme_tarihi)/86400),1) AS ort_gun,\n sum(CASE WHEN k.teslim_tarihi-k.kargoya_verilme_tarihi>interval '3 days' THEN 1 ELSE 0 END) AS uc_gunu_asan\nFROM kargo_takip k INNER JOIN talepler t ON t.id=k.talep_ref\nWHERE k.teslim_tarihi::date BETWEEN $1::date AND $2::date AND k.kargo_firmasi ILIKE '%'||$3||'%'\nGROUP BY k.kargo_firmasi ORDER BY ort_gun,k.kargo_firmasi",
+    "params": [
+      "bas",
+      "son",
+      "firma"
+    ]
+  }
+]

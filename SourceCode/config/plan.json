@@ -1,0 +1,97 @@
+{
+  "gruplar": [
+    "Gruplar",
+    {
+      "ad": [
+        "Grup adı"
+      ]
+    },
+    {
+      "ekle": "INSERT INTO gruplar(ad) VALUES($1)",
+      "duzenle": "UPDATE gruplar SET ad=$1 WHERE id=$2",
+      "sil": "DELETE FROM gruplar WHERE id=$1"
+    }
+  ],
+  "malzemeler": [
+    "Malzemeler",
+    {
+      "ad": [
+        "Malzeme adı"
+      ],
+      "grup_id": [
+        "Grup",
+        "gruplar"
+      ]
+    },
+    {
+      "ekle": "INSERT INTO malzemeler(ad,grup_id) VALUES($1,$2)",
+      "duzenle": "UPDATE malzemeler SET ad=$1, grup_id=$2 WHERE id=$3",
+      "sil": "DELETE FROM malzemeler WHERE id=$1"
+    }
+  ],
+  "stoklar": [
+    "İl stokları",
+    {
+      "il_id": [
+        "İl",
+        "iller"
+      ],
+      "malzeme_id": [
+        "Malzeme",
+        "malzemeler"
+      ],
+      "mevcut": [
+        "Mevcut adet",
+        "int"
+      ],
+      "alt_sinir": [
+        "Alt sınır",
+        "int"
+      ]
+    },
+    {
+      "ekle": "INSERT INTO stoklar(il_id,malzeme_id,mevcut,alt_sinir) VALUES($1,$2,$3,$4)",
+      "duzenle": "UPDATE stoklar SET il_id=$1, malzeme_id=$2, mevcut=$3, alt_sinir=$4 WHERE id=$5",
+      "sil": "DELETE FROM stoklar WHERE id=$1"
+    }
+  ],
+  "tedarikciler": [
+    "Tedarikçiler",
+    {
+      "ad": [
+        "Firma adı"
+      ],
+      "il_id": [
+        "İl",
+        "iller"
+      ]
+    },
+    {
+      "ekle": "INSERT INTO tedarikciler(ad,il_id) VALUES($1,$2)",
+      "duzenle": "UPDATE tedarikciler SET ad=$1, il_id=$2 WHERE id=$3",
+      "sil": "DELETE FROM tedarikciler WHERE id=$1"
+    }
+  ],
+  "teklifler": [
+    "Teklifler",
+    {
+      "firma_id": [
+        "Tedarikçi",
+        "tedarikciler"
+      ],
+      "malzeme_id": [
+        "Malzeme",
+        "malzemeler"
+      ],
+      "fiyat": [
+        "Birim fiyat (TL)",
+        "price"
+      ]
+    },
+    {
+      "ekle": "INSERT INTO teklifler(firma_id,malzeme_id,fiyat) VALUES($1,$2,$3)",
+      "duzenle": "UPDATE teklifler SET firma_id=$1, malzeme_id=$2, fiyat=$3 WHERE id=$4",
+      "sil": "DELETE FROM teklifler WHERE id=$1"
+    }
+  ]
+}
